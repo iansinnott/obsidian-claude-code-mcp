@@ -276,6 +276,7 @@ export class ClaudeTerminalView extends ItemView {
 
 			TERM_PROGRAM: "obsidian-claude-terminal", // Identifies this as integrated terminal
 			TERM_PROGRAM_VERSION: "1.0.0",
+			COLORTERM: "truecolor", // Enable 24-bit true color support
 			VSCODE_GIT_ASKPASS_NODE: process.env.VSCODE_GIT_ASKPASS_NODE || "", // VSCode compat
 			VSCODE_GIT_ASKPASS_EXTRA_ARGS:
 				process.env.VSCODE_GIT_ASKPASS_EXTRA_ARGS || "",
