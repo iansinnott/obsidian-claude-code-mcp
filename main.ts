@@ -176,13 +176,15 @@ export default class ClaudeMcpPlugin extends Plugin {
 
 	/* ---------------- terminal management ---------------- */
 
+	private terminalCounter = 0;
+
 	public addTerminalRibbonIcon(): void {
 		if (!this.terminalRibbonIcon) {
 			this.terminalRibbonIcon = this.addRibbonIcon(
 				"claude-logo",
-				"Toggle Claude Terminal",
+				"New Claude Terminal",
 				() => {
-					this.toggleClaudeTerminal();
+					this.newClaudeTerminal();
 				}
 			);
 		}
@@ -197,26 +199,35 @@ export default class ClaudeMcpPlugin extends Plugin {
 
 	private async initializeTerminalFeatures(): Promise<void> {
 		try {
-			// Dynamic import to avoid loading terminal code when not needed
 			const { ClaudeTerminalView, TERMINAL_VIEW_TYPE } = await import(
 				"./src/terminal/terminal-view"
 			);
 
-			// Register terminal view
 			this.registerView(
 				TERMINAL_VIEW_TYPE,
-				(leaf) => new ClaudeTerminalView(leaf, this)
+				(leaf) => new ClaudeTerminalView(leaf, this, ++this.terminalCounter)
 			);
 
-			// Add ribbon button for terminal toggle
 			this.addTerminalRibbonIcon();
 
-			// Register commands
+			this.addCommand({
+				id: "new-claude-terminal",
+				name: "New Claude Terminal",
+				callback: () => this.newClaudeTerminal(),
+				hotkeys: [{ modifiers: ["Ctrl", "Shift"], key: "`" }],
+			});
+
 			this.addCommand({
 				id: "toggle-claude-terminal",
-				name: "Toggle Claude Terminal",
+				name: "Toggle Claude Terminal (focus/create)",
 				callback: () => this.toggleClaudeTerminal(),
 				hotkeys: [{ modifiers: ["Ctrl"], key: "`" }],
+			});
+
+			this.addCommand({
+				id: "close-all-terminals",
+				name: "Close All Claude Terminals",
+				callback: () => this.closeAllTerminals(),
 			});
 		} catch (error) {
 			console.error(
@@ -227,9 +238,8 @@ export default class ClaudeMcpPlugin extends Plugin {
 		}
 	}
 
-	private async toggleClaudeTerminal(): Promise<void> {
+	public async newClaudeTerminal(): Promise<void> {
 		try {
-			// Check if terminal is enabled
 			if (!this.settings.enableEmbeddedTerminal) {
 				new Notice(
 					"Embedded terminal is disabled. Enable it in settings to use this feature."
@@ -237,44 +247,14 @@ export default class ClaudeMcpPlugin extends Plugin {
 				return;
 			}
 
-			// Dynamic import to get terminal constants
-			const { ClaudeTerminalView, TERMINAL_VIEW_TYPE } = await import(
+			const { TERMINAL_VIEW_TYPE } = await import(
 				"./src/terminal/terminal-view"
 			);
 
-			// Check if terminal is already open
-			const existingLeaf =
-				this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE)[0];
-			if (existingLeaf) {
-				// Check if the terminal leaf is currently active
-				const isActive = this.app.workspace.activeLeaf === existingLeaf;
-				if (isActive) {
-					// Terminal is active - close it
-					existingLeaf.detach();
-					return;
-				} else {
-					// Terminal exists but isn't active - focus it
-					this.app.workspace.revealLeaf(existingLeaf);
-					setTimeout(() => {
-						const terminalView = existingLeaf.view;
-						if (
-							terminalView &&
-							typeof (terminalView as any).focusTerminal ===
-								"function"
-						) {
-							(terminalView as any).focusTerminal();
-						}
-					}, 50);
-					return;
-				}
-			}
-
-			// Create new terminal
 			const leaf = this.app.workspace.getLeaf("split");
 			await leaf.setViewState({ type: TERMINAL_VIEW_TYPE });
 			this.app.workspace.revealLeaf(leaf);
 
-			// Focus the terminal after a brief delay to ensure it's ready
 			setTimeout(() => {
 				const terminalView = leaf.view;
 				if (
@@ -285,8 +265,71 @@ export default class ClaudeMcpPlugin extends Plugin {
 				}
 			}, 150);
 		} catch (error) {
+			console.error("[Terminal] Failed to create terminal:", error);
+			new Notice("Failed to create Claude Terminal");
+		}
+	}
+
+	private async toggleClaudeTerminal(): Promise<void> {
+		try {
+			if (!this.settings.enableEmbeddedTerminal) {
+				new Notice(
+					"Embedded terminal is disabled. Enable it in settings to use this feature."
+				);
+				return;
+			}
+
+			const { TERMINAL_VIEW_TYPE } = await import(
+				"./src/terminal/terminal-view"
+			);
+
+			const allTerminals = this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE);
+
+			if (allTerminals.length === 0) {
+				await this.newClaudeTerminal();
+				return;
+			}
+
+			const activeLeaf = this.app.workspace.activeLeaf;
+			const isTerminalActive = allTerminals.some(leaf => leaf === activeLeaf);
+
+			if (isTerminalActive) {
+				activeLeaf?.detach();
+			} else {
+				const lastTerminal = allTerminals[allTerminals.length - 1];
+				this.app.workspace.revealLeaf(lastTerminal);
+				setTimeout(() => {
+					const terminalView = lastTerminal.view;
+					if (
+						terminalView &&
+						typeof (terminalView as any).focusTerminal === "function"
+					) {
+						(terminalView as any).focusTerminal();
+					}
+				}, 50);
+			}
+		} catch (error) {
 			console.error("[Terminal] Failed to toggle terminal:", error);
 			new Notice("Failed to toggle Claude Terminal");
+		}
+	}
+
+	private async closeAllTerminals(): Promise<void> {
+		try {
+			const { TERMINAL_VIEW_TYPE } = await import(
+				"./src/terminal/terminal-view"
+			);
+
+			const allTerminals = this.app.workspace.getLeavesOfType(TERMINAL_VIEW_TYPE);
+			for (const leaf of allTerminals) {
+				leaf.detach();
+			}
+
+			if (allTerminals.length > 0) {
+				new Notice(`Closed ${allTerminals.length} terminal(s)`);
+			}
+		} catch (error) {
+			console.error("[Terminal] Failed to close terminals:", error);
 		}
 	}
 
