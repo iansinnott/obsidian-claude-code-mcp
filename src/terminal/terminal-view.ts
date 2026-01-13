@@ -21,10 +21,12 @@ export class ClaudeTerminalView extends ItemView {
 	private isDestroyed = false;
 	public app: App;
 	private plugin: ClaudeMcpPlugin;
+	private instanceId: number;
 
-	constructor(leaf: WorkspaceLeaf, plugin: ClaudeMcpPlugin) {
+	constructor(leaf: WorkspaceLeaf, plugin: ClaudeMcpPlugin, instanceId: number = 1) {
 		super(leaf);
 		this.plugin = plugin;
+		this.instanceId = instanceId;
 		this.app = this.leaf.view.app;
 		this.terminal = new Terminal({
 			cursorBlink: true,
@@ -40,7 +42,7 @@ export class ClaudeTerminalView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Claude Terminal";
+		return `Claude Terminal ${this.instanceId}`;
 	}
 
 	getIcon(): string {
