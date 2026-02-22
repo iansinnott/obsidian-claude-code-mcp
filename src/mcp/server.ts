@@ -23,7 +23,20 @@ export class McpServer {
 
 	async start(): Promise<number> {
 		// 0 = choose a random free port
-		this.wss = new WebSocketServer({ port: 0 });
+		this.wss = new WebSocketServer({
+            port: 0,
+            verifyClient: (info: { req: { headers: Record<string, string | string[] | undefined> } }) => {
+                const origin = info.req.headers["origin"];
+                // Allow connections with no Origin header (CLI tools like Claude Code)
+                if (!origin) return true;
+                // Allow null origin (some CLI tools send literal "null")
+                if (origin === "null") return true;
+                // Allow localhost origins
+                if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin as string)) return true;
+                // Block all other origins (browser-initiated cross-origin connections)
+                return false;
+            },
+        });
 
 		// address() is cast-safe once server is listening
 		this.port = (this.wss.address() as any).port as number;
