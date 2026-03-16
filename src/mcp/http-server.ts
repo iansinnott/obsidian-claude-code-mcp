@@ -1,6 +1,7 @@
 import * as http from "http";
 import * as crypto from "crypto";
 import { McpRequest, McpResponse, McpNotification } from "./types";
+import { isAllowedOrigin } from "./origin-check";
 
 interface HttpReplyFunction {
 	(msg: Omit<McpResponse, "jsonrpc" | "id">): void;
@@ -106,7 +107,7 @@ export class McpHttpServer {
 		res: http.ServerResponse
 	): Promise<void> {
 		// Add CORS headers
-		this.setCORSHeaders(res);
+		this.setCORSHeaders(req, res);
 
 		// Handle preflight requests
 		if (req.method === "OPTIONS") {
@@ -200,14 +201,11 @@ export class McpHttpServer {
 		};
 		this.sessions.set(sessionId, session);
 
-		// Set SSE headers
+		// Set SSE headers — CORS already set by setCORSHeaders in handleRequest
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-cache",
 			Connection: "keep-alive",
-			"Access-Control-Allow-Origin": "*",
-			"Access-Control-Allow-Headers":
-				"Content-Type, Accept, Last-Event-ID",
 		});
 
 		const lastEventId = req.headers["last-event-id"] as string;
@@ -369,8 +367,12 @@ export class McpHttpServer {
 		});
 	}
 
-	private setCORSHeaders(res: http.ServerResponse): void {
-		res.setHeader("Access-Control-Allow-Origin", "*");
+	private setCORSHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
+		const origin = req.headers.origin;
+		if (origin && isAllowedOrigin(origin)) {
+			res.setHeader("Access-Control-Allow-Origin", origin);
+		}
+		// No wildcard — only reflect allowed origins
 		res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
 		res.setHeader(
 			"Access-Control-Allow-Headers",
@@ -380,8 +382,9 @@ export class McpHttpServer {
 	}
 
 	private validateOrigin(req: http.IncomingMessage): boolean {
-		// For local development, allow all origins
-		// In production, this should be more restrictive
-		return true;
+		const origin = req.headers.origin;
+		// No Origin header = non-browser client (CLI tools) — allow
+		if (!origin) return true;
+		return isAllowedOrigin(origin);
 	}
 }

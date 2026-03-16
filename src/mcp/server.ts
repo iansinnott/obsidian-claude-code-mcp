@@ -1,8 +1,10 @@
 import { WebSocketServer, WebSocket } from "ws";
+import * as http from "http";
 import * as fs from "fs";
 import * as path from "path";
 import { McpRequest, McpNotification } from "./types";
 import { getClaudeIdeDir } from "../claude-config";
+import { isAllowedOrigin } from "./origin-check";
 
 export interface McpServerConfig {
 	onMessage: (ws: WebSocket, request: McpRequest) => void;
@@ -23,7 +25,16 @@ export class McpServer {
 
 	async start(): Promise<number> {
 		// 0 = choose a random free port
-		this.wss = new WebSocketServer({ port: 0 });
+		this.wss = new WebSocketServer({
+			port: 0,
+			verifyClient: (info: { origin: string; req: http.IncomingMessage }) => {
+				const origin = info.origin || info.req.headers.origin;
+				// CLI tools (Claude Code) don't send an Origin header — allow them.
+				// Browsers always send one — only allow localhost origins.
+				if (!origin) return true;
+				return isAllowedOrigin(origin);
+			},
+		});
 
 		// address() is cast-safe once server is listening
 		this.port = (this.wss.address() as any).port as number;
