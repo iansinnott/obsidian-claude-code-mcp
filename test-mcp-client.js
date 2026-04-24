@@ -155,6 +155,50 @@ class McpTester {
 					params: {},
 				},
 			},
+			{
+				name: "View tail (last 5 lines of README.md)",
+				endpoint: "/messages",
+				request: {
+					jsonrpc: "2.0",
+					id: this.nextId(),
+					method: "tools/call",
+					params: {
+						name: "view",
+						arguments: { path: "README.md", view_range: [-5, -1] },
+					},
+				},
+			},
+			{
+				name: "search_content (substring)",
+				endpoint: "/messages",
+				request: {
+					jsonrpc: "2.0",
+					id: this.nextId(),
+					method: "tools/call",
+					params: {
+						name: "search_content",
+						arguments: { query: "the", max_results: 3 },
+					},
+				},
+			},
+			{
+				name: "search_content (regex + path filter)",
+				endpoint: "/messages",
+				request: {
+					jsonrpc: "2.0",
+					id: this.nextId(),
+					method: "tools/call",
+					params: {
+						name: "search_content",
+						arguments: {
+							query: "^#\\s",
+							regex: true,
+							path_pattern: "\\.md$",
+							max_results: 3,
+						},
+					},
+				},
+			},
 		];
 
 		// Test new streamable HTTP endpoint

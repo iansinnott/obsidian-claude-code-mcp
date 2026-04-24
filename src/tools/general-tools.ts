@@ -24,7 +24,7 @@ export const GENERAL_TOOL_DEFINITIONS: ToolDefinition[] = [
 			properties: {
 				pattern: {
 					type: "string",
-					description: "Optional pattern to filter files",
+					description: "Optional JavaScript regex (RegExp) pattern matched against full file paths",
 				},
 			},
 		},
@@ -45,7 +45,7 @@ export const GENERAL_TOOL_DEFINITIONS: ToolDefinition[] = [
 				view_range: {
 					type: "array",
 					description:
-						"Optional array of two integers [start_line, end_line] to view specific lines (1-indexed, -1 for end means read to end of file)",
+						"Optional array of two integers to view specific lines. [start, end] is 1-indexed; pass -1 for end to mean end-of-file. Pass [-N, -1] (negative N, end -1) to view the last N lines of the file (line numbers preserved).",
 					items: {
 						type: "integer",
 					},
@@ -151,6 +151,41 @@ How to use:
 					type: "string",
 					description:
 						"The full function body, as a plain string, to be called with the Obsidian `app` instance as the first argument and `obsidian` module as the second argument.",
+				},
+			},
+		},
+	},
+	{
+		name: "search_content",
+		description:
+			"Search the textual content of files in the vault. Default is a literal substring match; pass regex:true to interpret query as a JavaScript regex. Searches text formats only (md, txt, canvas, json, yml, yaml, csv). Returns line-level matches sorted by path then line, with truncated:true if the result cap was hit.",
+		category: "workspace",
+		inputSchema: {
+			type: "object",
+			properties: {
+				query: {
+					type: "string",
+					description: "Substring (default) or JavaScript regex (when regex:true) to search for in file content",
+				},
+				path_pattern: {
+					type: "string",
+					description: "Optional JavaScript regex (RegExp) restricting which file paths are searched (matched against full file path)",
+				},
+				case_sensitive: {
+					type: "boolean",
+					description: "Whether to match case-sensitively (default: false)",
+				},
+				regex: {
+					type: "boolean",
+					description: "Interpret query as a JavaScript regex instead of a literal substring (default: false)",
+				},
+				max_results: {
+					type: "integer",
+					description: "Maximum number of matches to return (default: 100, hard cap: 500)",
+				},
+				context_lines: {
+					type: "integer",
+					description: "Number of lines of context to return before and after each match (default: 0)",
 				},
 			},
 		},
@@ -279,11 +314,30 @@ export class GeneralTools {
 							) {
 								const [startLine, endLine] = view_range;
 								const lines = content.split("\n");
-								const start = Math.max(0, startLine - 1); // Convert to 0-indexed
-								const end =
-									endLine === -1
-										? lines.length
-										: Math.min(lines.length, endLine);
+								let start: number;
+								let end: number;
+
+								if (startLine < 0 && endLine === -1) {
+									// Tail mode: [-N, -1] means last N lines (line numbers preserved)
+									const n = Math.abs(startLine);
+									start = Math.max(0, lines.length - n);
+									end = lines.length;
+								} else if (startLine > 0 && (endLine > 0 || endLine === -1)) {
+									// Forward range: [start, end] 1-indexed; -1 end means EOF
+									start = Math.max(0, startLine - 1);
+									end =
+										endLine === -1
+											? lines.length
+											: Math.min(lines.length, endLine);
+								} else {
+									return reply({
+										error: {
+											code: -32602,
+											message:
+												"invalid view_range — use [start, end] (positive 1-indexed, end can be -1 for EOF) or [-N, -1] for the last N lines",
+										},
+									});
+								}
 
 								displayContent = lines
 									.slice(start, end)
@@ -561,6 +615,145 @@ export class GeneralTools {
 								message: `Error executing function: ${
 									error.message || error
 								}`,
+							},
+						});
+					}
+				},
+			},
+			{
+				name: "search_content",
+				handler: async (args: any, reply: McpReplyFunction) => {
+					try {
+						const {
+							query,
+							path_pattern,
+							case_sensitive = false,
+							regex = false,
+							max_results = 100,
+							context_lines = 0,
+						} = args || {};
+
+						if (!query || typeof query !== "string") {
+							return reply({
+								error: {
+									code: -32602,
+									message: "query parameter is required and must be a string",
+								},
+							});
+						}
+
+						const cap = Math.min(
+							typeof max_results === "number" ? max_results : 100,
+							500
+						);
+						const ctx = Math.max(
+							0,
+							typeof context_lines === "number" ? context_lines : 0
+						);
+
+						let needle: RegExp;
+						try {
+							const flags = case_sensitive ? "" : "i";
+							const pattern = regex
+								? query
+								: query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+							needle = new RegExp(pattern, flags);
+						} catch (e: any) {
+							return reply({
+								error: {
+									code: -32602,
+									message: `invalid regex in query: ${e.message}`,
+								},
+							});
+						}
+
+						let pathFilter: RegExp | null = null;
+						if (path_pattern && typeof path_pattern === "string") {
+							try {
+								pathFilter = new RegExp(path_pattern);
+							} catch (e: any) {
+								return reply({
+									error: {
+										code: -32602,
+										message: `invalid regex in path_pattern: ${e.message}`,
+									},
+								});
+							}
+						}
+
+						const allowedExt = new Set([
+							"md",
+							"txt",
+							"canvas",
+							"json",
+							"yml",
+							"yaml",
+							"csv",
+						]);
+
+						const files = this.app.vault
+							.getFiles()
+							.filter((f) => allowedExt.has(f.extension))
+							.filter((f) => !pathFilter || pathFilter.test(f.path))
+							.sort((a, b) => a.path.localeCompare(b.path));
+
+						type Match = {
+							path: string;
+							line: number;
+							column: number;
+							match: string;
+							before?: string[];
+							after?: string[];
+						};
+						const results: Match[] = [];
+						let truncated = false;
+
+						outer: for (const file of files) {
+							const content = await this.app.vault.cachedRead(file);
+							const lines = content.split("\n");
+							for (let i = 0; i < lines.length; i++) {
+								needle.lastIndex = 0;
+								const m = needle.exec(lines[i]);
+								if (!m) continue;
+								const hit: Match = {
+									path: file.path,
+									line: i + 1,
+									column: m.index + 1,
+									match: lines[i],
+								};
+								if (ctx > 0) {
+									hit.before = lines.slice(Math.max(0, i - ctx), i);
+									hit.after = lines.slice(i + 1, Math.min(lines.length, i + 1 + ctx));
+								}
+								results.push(hit);
+								if (results.length >= cap) {
+									truncated = true;
+									break outer;
+								}
+							}
+						}
+
+						const payload: { results: Match[]; truncated: boolean; total: number } = {
+							results,
+							truncated,
+							total: results.length,
+						};
+
+						return reply({
+							result: {
+								content: [
+									{
+										type: "text",
+										text: JSON.stringify(payload, null, 2),
+									},
+								],
+							},
+						});
+					} catch (error: any) {
+						reply({
+							error: {
+								code: -32603,
+								message: `failed to search content: ${error.message}`,
 							},
 						});
 					}
