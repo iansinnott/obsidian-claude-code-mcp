@@ -21,6 +21,8 @@ export class ClaudeTerminalView extends ItemView {
 	private isDestroyed = false;
 	public app: App;
 	private plugin: ClaudeMcpPlugin;
+	private _terminalEl: HTMLElement | null = null;
+	private _resizeObserver: ResizeObserver | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: ClaudeMcpPlugin) {
 		super(leaf);
@@ -57,6 +59,7 @@ export class ClaudeTerminalView extends ItemView {
 		const terminalEl = container.createDiv({
 			cls: "claude-terminal-container",
 		});
+		this._terminalEl = terminalEl;
 		terminalEl.style.width = "100%";
 		terminalEl.style.height = "100%";
 		terminalEl.style.padding = "8px";
@@ -124,11 +127,39 @@ export class ClaudeTerminalView extends ItemView {
 			}
 		});
 
-		// Fit terminal to container and focus after a brief delay
-		setTimeout(() => {
-			this.fitAddon.fit();
-			this.focusTerminal();
-		}, 100);
+		// Helper: only fit when the container has real dimensions.
+		// Calling fitAddon.fit() on a hidden (zero-width) container sets cols to
+		// Math.max(2, ...) = 2, which corrupts the terminal width.
+		const doFit = () => {
+			if (this.fitAddon && !this.isDestroyed && this._terminalEl && this._terminalEl.clientWidth > 0) {
+				this.fitAddon.fit();
+			}
+		};
+
+		// ResizeObserver handles window/pane resize events.
+		this._resizeObserver = new ResizeObserver((entries) => {
+			for (const entry of entries) {
+				if (entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+					doFit();
+				}
+			}
+		});
+		this._resizeObserver.observe(terminalEl);
+
+		// active-leaf-change handles tab switching: Obsidian may not change the
+		// container's layout dimensions when switching tabs (e.g. visibility:hidden),
+		// so the ResizeObserver alone won't fire. This ensures a fit after switching
+		// back to this tab.
+		this.registerEvent(
+			this.app.workspace.on("active-leaf-change", () => {
+				setTimeout(doFit, 300);
+			})
+		);
+
+		// Fit terminal to container and focus after a brief delay.
+		// Multiple attempts handle slow initial layout.
+		setTimeout(() => { doFit(); this.focusTerminal(); }, 100);
+		setTimeout(doFit, 500);
 	}
 
 	// Called when the view becomes active/visible
@@ -143,6 +174,11 @@ export class ClaudeTerminalView extends ItemView {
 	async onClose(): Promise<void> {
 		console.debug("[Terminal] Closing terminal view");
 		this.isDestroyed = true;
+
+		if (this._resizeObserver) {
+			this._resizeObserver.disconnect();
+			this._resizeObserver = null;
+		}
 
 		if (this.pseudoterminal) {
 			this.pseudoterminal.kill().catch((error: unknown) => {
@@ -167,9 +203,12 @@ export class ClaudeTerminalView extends ItemView {
 	onResize(): void {
 		if (this.fitAddon && !this.isDestroyed) {
 			setTimeout(() => {
-				this.fitAddon.fit();
-				// Note: child_process doesn't support resize like node-pty
-				// For proper terminal resizing, we'd need a PTY library
+				// Guard against Obsidian calling onResize() while the pane is
+				// hidden (zero-width). fitAddon.fit() on a hidden container sets
+				// cols to Math.max(2, ...) = 2, corrupting the terminal width.
+				if (this._terminalEl && this._terminalEl.clientWidth > 0) {
+					this.fitAddon.fit();
+				}
 			}, 100);
 		}
 	}
