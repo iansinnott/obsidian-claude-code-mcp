@@ -361,7 +361,10 @@ export class GeneralTools {
 							});
 						}
 
-						const newContent = content.replace(old_str, new_str);
+						// Use split/join (not String.replace) so `$` sequences in new_str
+						// are inserted literally rather than interpreted as $&, $`, $1, etc.
+						// Exactly one match is guaranteed above.
+						const newContent = content.split(old_str).join(new_str);
 						await this.app.vault.adapter.write(normalizedPath, newContent);
 
 						return reply({
