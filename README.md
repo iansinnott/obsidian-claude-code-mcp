@@ -1,3 +1,5 @@
+[![MseeP.ai Security Assessment Badge](https://mseep.net/pr/iansinnott-obsidian-claude-code-mcp-badge.png)](https://mseep.ai/app/iansinnott-obsidian-claude-code-mcp)
+
 # Obsidian Claude Code
 
 An Obsidian plugin that implements an MCP (Model Context Protocol) server to enable Claude Code integration with Obsidian vaults.
